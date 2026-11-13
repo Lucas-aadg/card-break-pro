@@ -477,7 +477,8 @@
     .brk-goal-pct{font-size:0.75rem;font-weight:800;margin-left:0.5rem;}
     .brk-goal-track{height:6px;background:rgba(255,255,255,0.06);border-radius:100px;overflow:hidden;}
     .brk-goal-fill{height:100%;border-radius:100px;width:0;transition:width 0.8s cubic-bezier(0.4,0,0.2,1);}
-  </style>
+    body.hide-profit .brk-profit { display: none !important; }
+</style>
 </head>
 <body>
 
@@ -695,11 +696,11 @@
       <div class="stat-label">Est. Platform Fees</div>
       <div class="stat-value" id="statFees">$0.00</div>
     </div>
-    <div class="stat-card">
+    <div class="stat-card brk-profit">
       <div class="stat-label">Est. Profit</div>
       <div class="stat-value" id="statProfit">$0.00</div>
     </div>
-    <div class="stat-card">
+    <div class="stat-card brk-profit">
       <div class="stat-label">Profit / Spot</div>
       <div class="stat-value" id="statPPS">—</div>
     </div>
@@ -1084,7 +1085,7 @@
       <strong style="color:var(--red);float:right;" id="finalFeeDisplay">$0.00</strong>
     </div>
 
-    <div class="net-preview">
+    <div class="net-preview brk-profit">
       <span class="net-label">Final Net Profit</span>
       <span class="net-val" id="netProfitPreview">—</span>
     </div>
@@ -1110,6 +1111,7 @@ const sb = createClient(window.SUPABASE_CONFIG.url, window.SUPABASE_CONFIG.anonK
 // ── State ────────────────────────────────────────────────
 let currentUser = null;
 let currentProfile = null;
+let brkHideProfit = false;
 let products = [];
 let currentStream = null;
 let submittedBreaks = [];
@@ -1170,6 +1172,16 @@ function showGlobalError(msg) { return showError(msg); }
 function showGlobalSuccess(msg) { return showSuccess(msg); }
 
 // ── Auth ─────────────────────────────────────────────────
+// Owner unticked Profit in Leaderboard Settings → profit only shows under
+// My Pay (own streams). Fails open: a read error keeps today's behaviour.
+async function brkApplyProfitPrivacy() {
+  try {
+    const { data } = await sb.from('leaderboard_settings').select('visible_categories').eq('org_id', currentProfile.org_id).maybeSingle();
+    brkHideProfit = !!(data && Array.isArray(data.visible_categories) && !data.visible_categories.includes('net_profit'));
+  } catch (e) { brkHideProfit = false; }
+  document.body.classList.toggle('hide-profit', brkHideProfit);
+}
+
 async function initAuth() {
   showLoading('Checking session…');
   try {
@@ -1207,6 +1219,7 @@ async function initAuth() {
 
     await CBP.loadOrgTz(sb, profile.org_id);
     await CBP.loadOrgTimeFormat(sb, profile.org_id);
+    await brkApplyProfitPrivacy();
     await loadProducts();
     setupBreakerTabs();
     setupEventListeners();
@@ -2234,7 +2247,7 @@ async function handleConfirmClose() {
 
     await loadProducts();
 
-    showSuccess('Stream closed out! Final Fee: ' + fmt(finalFee) + ' | Net Profit: ' + fmt(netProfit));
+    showSuccess('Stream closed out! Final Fee: ' + fmt(finalFee) + (brkHideProfit ? '' : ' | Net Profit: ' + fmt(netProfit)));
 
     // Create sort task — in its own block so a failure here doesn't hide the success
     try {
