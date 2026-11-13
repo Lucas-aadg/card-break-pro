@@ -12090,7 +12090,8 @@ document.getElementById('earnOverlay')?.addEventListener('click', function(e) {
 <div class="modal-overlay" id="lbSettingsModal">
   <div style="background:#10101e;border:1px solid rgba(79,110,247,0.25);border-radius:14px;padding:1.75rem;width:100%;max-width:380px;">
     <h2 style="font-size:1rem;margin-bottom:1rem;">Leaderboard Settings</h2>
-    <div style="margin-bottom:0.5rem;font-size:0.75rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:0.5px;">Visible Categories</div>
+    <div style="margin-bottom:0.5rem;font-size:0.75rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:0.5px;">Categories employees can see</div>
+    <div style="font-size:0.78rem;color:var(--muted);margin-bottom:0.6rem;">Untick Profit to keep profit totals private. You always see every category.</div>
     <div style="display:flex;flex-direction:column;gap:0.5rem;margin-bottom:1.25rem;" id="lbSettingsCats">
       <label style="display:flex;align-items:center;gap:0.5rem;font-size:0.88rem;color:var(--text);text-transform:none;letter-spacing:0;"><input type="checkbox" value="breaks_completed" style="width:auto;" checked /> Breaks</label>
       <label style="display:flex;align-items:center;gap:0.5rem;font-size:0.88rem;color:var(--text);text-transform:none;letter-spacing:0;"><input type="checkbox" value="revenue_generated" style="width:auto;" checked /> Revenue</label>
@@ -12212,7 +12213,6 @@ async function saveLbSettings() {
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Failed');
     document.getElementById('lbSettingsModal').classList.remove('active');
-    if (!checked.includes(ownerActiveLbCat)) ownerActiveLbCat = checked[0];
     await ownerLoadLeaderboard();
     showGlobalSuccess('Leaderboard settings saved.');
   } catch (e) { errEl.textContent = 'Failed to save: ' + e.message; errEl.style.display = 'block'; }

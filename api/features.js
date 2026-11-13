@@ -334,9 +334,12 @@ async function leaderboardHandler(req, res, sb, action) {
     const year  = parseInt(req.query.year  || req.query.period_year  || now.getFullYear(), 10);
     const month = parseInt(req.query.month || req.query.period_month || (now.getMonth() + 1), 10);
     const VALID_CATS = ['breaks_completed', 'revenue_generated', 'net_profit'];
+    // visible_categories is what STAFF see — owners/managers already see
+    // profit everywhere else, so hiding a tab from them only hides it from staff.
     const rawCats = settings?.visible_categories || VALID_CATS;
-    const visibleCategories = rawCats.filter(function(c) { return VALID_CATS.includes(c); });
-    if (!visibleCategories.length) visibleCategories.push(...VALID_CATS);
+    const staffCategories = rawCats.filter(function(c) { return VALID_CATS.includes(c); });
+    if (!staffCategories.length) staffCategories.push(...VALID_CATS);
+    const visibleCategories = ['owner', 'manager'].includes(profile.role) ? VALID_CATS.slice() : staffCategories;
     // A tab the owner just hid falls back to the first visible one instead of
     // erroring — pages read `category` back from the response.
     const category = visibleCategories.includes(req.query.category) ? req.query.category : visibleCategories[0];
