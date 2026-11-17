@@ -259,6 +259,38 @@
   }
   function lbBarPct(v, max) { return max > 0 ? Math.max(0, Math.round((parseFloat(v) || 0) / max * 100)) : 0; }
 
+  // ── Break type (migrations/022): Team / Condensed / Character-Player, read
+  // from spots using the org's ranges. The DB trigger is the source of truth;
+  // this mirrors it so the breaker sees the label live while typing.
+  const BREAK_TYPES = { team: 'Team', condensed: 'Condensed', character: 'Character/Player' };
+  const BREAK_TYPE_COLORS = { team: '#4f6ef7', condensed: '#f59e0b', character: '#a855f7' };
+  let _breakRanges = { team_max: 60, condensed_max: 150 };
+  async function loadBreakRanges(sb, orgId) {
+    try {
+      const { data, error } = await sb.from('organizations').select('break_team_max, break_condensed_max').eq('id', orgId).maybeSingle();
+      if (!error && data && data.break_team_max && data.break_condensed_max) _breakRanges = { team_max: data.break_team_max, condensed_max: data.break_condensed_max };
+    } catch (e) {}
+    return _breakRanges;
+  }
+  function classifyBreak(spots, ranges) {
+    const r = ranges || _breakRanges;
+    const n = parseInt(spots, 10) || 0;
+    if (n <= 0) return null;
+    return n <= r.team_max ? 'team' : n <= r.condensed_max ? 'condensed' : 'character';
+  }
+  function breakTypeBadge(type, overridden) {
+    if (!type || !BREAK_TYPES[type]) return '<span style="color:var(--muted);">—</span>';
+    const c = BREAK_TYPE_COLORS[type];
+    return '<span style="display:inline-block;padding:0.12rem 0.5rem;border-radius:100px;font-size:0.72rem;font-weight:700;white-space:nowrap;color:' + c + ';background:' + c + '1f;border:1px solid ' + c + '55;"' +
+      (overridden ? ' title="Set by hand — not from spots"' : '') + '>' + BREAK_TYPES[type] + (overridden ? ' ✎' : '') + '</span>';
+  }
+  // streams.break_type_counts → "4 Team · 2 Condensed" ('' when none labeled)
+  function breakTypeSummary(counts) {
+    if (!counts) return '';
+    return Object.keys(BREAK_TYPES).filter(function (k) { return counts[k] > 0; })
+      .map(function (k) { return counts[k] + ' ' + BREAK_TYPES[k]; }).join(' · ');
+  }
+
   const US_TIMEZONES = [
     ['America/New_York', 'Eastern'], ['America/Chicago', 'Central'], ['America/Denver', 'Mountain'], ['America/Phoenix', 'Arizona (no DST)'],
     ['America/Los_Angeles', 'Pacific'], ['America/Anchorage', 'Alaska'], ['Pacific/Honolulu', 'Hawaii'],
@@ -275,6 +307,8 @@
     isDeactivated, enforceActive,
     pageAll, isMissingSchema, captureError,
     sortStage, SORT_STAGE_BADGE, sortFilterMatch,
-    lbIsMoney, lbFmt, lbBarPct
+    lbIsMoney, lbFmt, lbBarPct,
+    BREAK_TYPES, BREAK_TYPE_COLORS, loadBreakRanges, classifyBreak, breakTypeBadge, breakTypeSummary,
+    get breakRanges() { return _breakRanges; }
   };
 })(typeof window !== 'undefined' ? window : module.exports);

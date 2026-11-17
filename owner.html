@@ -1410,6 +1410,7 @@
               <th>Fees</th>
               <th>Profit</th>
               <th>Spots</th>
+              <th>Type</th>
               <th></th>
             </tr>
           </thead>
@@ -2216,6 +2217,18 @@
           <button class="btn btn-sm" id="settTime24" style="padding:0.4rem 1rem;font-size:0.82rem;">24h</button>
         </div>
       </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.75rem;padding:0.85rem 0;">
+        <div>
+          <div style="font-weight:600;font-size:0.9rem;">Break Types</div>
+          <div style="font-size:0.8rem;color:var(--muted);margin-top:0.2rem;">Set automatically from Spots Sold. Changing these relabels past breaks too.</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:0.4rem;flex-wrap:wrap;font-size:0.82rem;color:var(--muted);">
+          Team 1–<input type="number" id="settTeamMax" min="1" step="1" style="width:64px;padding:0.3rem 0.4rem;">
+          · Condensed up to <input type="number" id="settCondensedMax" min="2" step="1" style="width:70px;padding:0.3rem 0.4rem;">
+          · Character/Player above
+          <button class="btn btn-sm btn-primary" id="settSaveBreakRanges" style="padding:0.35rem 0.9rem;font-size:0.82rem;">Save</button>
+        </div>
+      </div>
     </div>
 
     <!-- Notification Preferences -->
@@ -2638,6 +2651,15 @@
       <div>
         <label class="form-label">Spots</label>
         <input type="number" id="editBreakSpots" class="form-input" step="1" min="0" placeholder="0">
+      </div>
+      <div>
+        <label class="form-label">Break Type</label>
+        <select id="editBreakType" class="form-input">
+          <option value="">Automatic (from spots)</option>
+          <option value="team">Team</option>
+          <option value="condensed">Condensed</option>
+          <option value="character">Character/Player</option>
+        </select>
       </div>
     </div>
     <div style="display:flex;gap:0.75rem;justify-content:flex-end;">
@@ -5763,7 +5785,7 @@ function renderHistoryTable(breaks) {
   tbody.innerHTML = '';
 
   if (breaks.length === 0) {
-    tbody.innerHTML = '<tr class="empty-row"><td colspan="10">No breaks found for the selected filters.</td></tr>';
+    tbody.innerHTML = '<tr class="empty-row"><td colspan="11">No breaks found for the selected filters.</td></tr>';
     return;
   }
 
@@ -5784,6 +5806,7 @@ function renderHistoryTable(breaks) {
         '<td>' + fmt(b.estimated_fees) + '</td>' +
         '<td style="color:' + (profit >= 0 ? 'var(--green)' : 'var(--red)') + ';font-weight:700;">' + fmt(profit) + '</td>' +
         '<td style="text-align:center;">' + (b.spots || 0) + '</td>' +
+        '<td>' + CBP.breakTypeBadge(b.break_type, b.break_type_overridden) + '</td>' +
         '<td style="text-align:center;"><button onclick="openEditBreak(\'' + b.id + '\')" title="Edit break" style="background:none;border:none;cursor:pointer;color:var(--muted);padding:0.2rem 0.4rem;border-radius:4px;font-size:1rem;line-height:1;transition:color 0.15s;" onmouseover="this.style.color=\'var(--primary)\'" onmouseout="this.style.color=\'var(--muted)\'">✏️</button></td>';
       tbody.appendChild(tr);
     });
@@ -5808,6 +5831,7 @@ function openEditBreak(breakId) {
   document.getElementById('editBreakFees').value = parseFloat(b.estimated_fees) || 0;
   document.getElementById('editBreakOther').value = parseFloat(b.other_costs) || 0;
   document.getElementById('editBreakSpots').value = b.spots || 0;
+  document.getElementById('editBreakType').value = b.break_type_overridden ? (b.break_type || '') : '';
   document.getElementById('editBreakModal').classList.add('active');
 }
 
@@ -5819,6 +5843,8 @@ async function confirmEditBreak() {
   const fees = parseFloat(document.getElementById('editBreakFees').value) || 0;
   const other = parseFloat(document.getElementById('editBreakOther').value) || 0;
   const spots = parseInt(document.getElementById('editBreakSpots').value) || 0;
+  // Automatic = the DB trigger labels it from spots; a pick here is a manual override
+  const pickedType = document.getElementById('editBreakType').value;
   const netProfit = revenue - boxCost - fees - other;
 
   const btn = document.getElementById('editBreakSaveBtn');
@@ -5831,6 +5857,8 @@ async function confirmEditBreak() {
       estimated_fees: fees,
       other_costs: other,
       spots,
+      break_type: pickedType || null,
+      break_type_overridden: !!pickedType,
       net_profit: netProfit
     }).eq('id', id).eq('org_id', currentProfile.org_id);
     if (error) throw error;
@@ -5873,7 +5901,7 @@ async function confirmEditBreak() {
 function exportHistoryCsv() {
   if (!historyData.length) { showGlobalError('No data to export.'); return; }
 
-  const rows = [['Date', 'Stream ID', 'Break #', 'Breaker', 'Revenue', 'Box Cost', 'Fees', 'Other Costs', 'Net Profit', 'Spots']];
+  const rows = [['Date', 'Stream ID', 'Break #', 'Breaker', 'Revenue', 'Box Cost', 'Fees', 'Other Costs', 'Net Profit', 'Spots', 'Break Type']];
   historyData.forEach(function (b) {
     rows.push([
       b.break_date,
@@ -5885,7 +5913,8 @@ function exportHistoryCsv() {
       b.estimated_fees,
       b.other_costs,
       b.net_profit,
-      b.spots || 0
+      b.spots || 0,
+      (CBP.BREAK_TYPES[b.break_type] || '') + (b.break_type_overridden ? ' (set by hand)' : '')
     ]);
   });
 
@@ -9260,7 +9289,7 @@ async function loadSorting() {
     const streamIds = [...new Set(allTasks.map(t => t.stream_id).filter(Boolean))];
     let streamMap = {};
     if (streamIds.length > 0) {
-      const streams = await inChunks(function (ids) { return sb.from('streams').select('id, stream_key, break_date, break_count').in('id', ids); }, streamIds);
+      const streams = await inChunks(function (ids) { return sb.from('streams').select('id, stream_key, break_date, break_count, break_type_counts').in('id', ids); }, streamIds);
       streams.forEach(s => { streamMap[s.id] = s; });
     }
 
@@ -9324,6 +9353,7 @@ async function loadSorting() {
         return escHtml(sorterMap[id]) + (at ? '<div style="font-size:0.75rem;color:var(--muted);">' + new Date(at).toLocaleString() + '</div>' : '');
       };
       const breakCount = s.break_count || '—';
+      const typeSummary = CBP.breakTypeSummary(s.break_type_counts);
 
       const btnStyle = 'background:rgba(34,197,94,0.12);border:1px solid rgba(34,197,94,0.3);border-radius:5px;color:var(--green);cursor:pointer;padding:0.2rem 0.55rem;font-size:0.75rem;font-weight:700;margin-right:0.35rem;white-space:nowrap;';
       const completeBtn = (stage === 'needs_sort' || stage === 'sorting')
@@ -9334,7 +9364,7 @@ async function loadSorting() {
       tr.innerHTML =
         '<td style="font-weight:600;">' + escHtml(s.stream_key || '—') + '</td>' +
         '<td style="color:var(--muted);">' + (s.break_date || '—') + '</td>' +
-        '<td style="text-align:center;">' + breakCount + '</td>' +
+        '<td style="text-align:center;">' + breakCount + (typeSummary ? '<div style="font-size:0.72rem;color:var(--muted);white-space:nowrap;">' + escHtml(typeSummary) + '</div>' : '') + '</td>' +
         '<td>' + statusBadge + '</td>' +
         '<td>' + personCell(task.sorter_id, task.completed_at) + '</td>' +
         '<td>' + personCell(task.shipper_id, task.shipped_at) + '</td>' +
@@ -9632,6 +9662,12 @@ async function loadSettings() {
   // Time format buttons
   updateTimeFormatBtns();
 
+  // Break type ranges
+  CBP.loadBreakRanges(sb, currentProfile.org_id).then(function (r) {
+    document.getElementById('settTeamMax').value = r.team_max;
+    document.getElementById('settCondensedMax').value = r.condensed_max;
+  });
+
   // Wire buttons (only once)
   if (!document.getElementById('settSaveProfile')._wired) {
     document.getElementById('settSaveProfile')._wired = true;
@@ -9674,10 +9710,25 @@ async function loadSettings() {
       showGlobalSuccess('Password updated!');
     });
 
+    document.getElementById('settSaveBreakRanges').addEventListener('click', saveBreakRanges);
+
     // Time format
     document.getElementById('settTime12').addEventListener('click', function () { saveOrgTimeFormat('12h'); });
     document.getElementById('settTime24').addEventListener('click', function () { saveOrgTimeFormat('24h'); });
   }
+}
+
+async function saveBreakRanges() {
+  const teamMax = parseInt(document.getElementById('settTeamMax').value, 10);
+  const condMax = parseInt(document.getElementById('settCondensedMax').value, 10);
+  if (!(teamMax >= 1) || !(condMax > teamMax)) { showGlobalError('Condensed must go higher than Team (e.g. Team 1–60, Condensed up to 150).'); return; }
+  const { data, error } = await sb.from('organizations').update({ break_team_max: teamMax, break_condensed_max: condMax }).eq('id', currentProfile.org_id).select('id');
+  if (error || !data || !data.length) {
+    showGlobalError(error && CBP.isMissingSchema(error) ? 'Run migrations/022_break_type.sql in Supabase first, then try again.' : 'Couldn\'t save: ' + (error ? error.message : 'no permission'));
+    return;
+  }
+  await CBP.loadBreakRanges(sb, currentProfile.org_id);
+  showGlobalSuccess('Break types saved: Team 1–' + teamMax + ', Condensed ' + (teamMax + 1) + '–' + condMax + ', Character/Player ' + (condMax + 1) + '+. Past breaks were relabeled.');
 }
 
 async function saveOrgTimeFormat(fmt) {

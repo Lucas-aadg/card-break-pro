@@ -477,6 +477,13 @@
     .brk-goal-pct{font-size:0.75rem;font-weight:800;margin-left:0.5rem;}
     .brk-goal-track{height:6px;background:rgba(255,255,255,0.06);border-radius:100px;overflow:hidden;}
     .brk-goal-fill{height:100%;border-radius:100px;width:0;transition:width 0.8s cubic-bezier(0.4,0,0.2,1);}
+    .bt-pills { display: flex; gap: 0.6rem; flex-wrap: wrap; }
+    .bt-pill { flex: 1; min-width: 150px; padding: 0.7rem 0.9rem; border-radius: 10px; border: 1px solid var(--border); background: transparent; color: var(--muted); font-size: 0.9rem; font-weight: 700; cursor: pointer; transition: all 0.15s; }
+    .bt-pill:disabled { cursor: default; opacity: 0.55; }
+    .bt-pill.on { color: #fff; }
+    .bt-pill.on[data-bt="team"] { background: #4f6ef7; border-color: #4f6ef7; }
+    .bt-pill.on[data-bt="condensed"] { background: #f59e0b; border-color: #f59e0b; }
+    .bt-pill.on[data-bt="character"] { background: #a855f7; border-color: #a855f7; }
     body.hide-profit .brk-profit { display: none !important; }
 </style>
 </head>
@@ -580,6 +587,19 @@
         <span id="streamChannelHint" style="font-size:0.72rem;color:var(--muted);"></span>
       </div>
     </div>
+  </div>
+
+  <!-- BREAK TYPE — read from Spots Sold; tap another only if the break ran with unsold spots -->
+  <div class="panel" id="breakTypePanel">
+    <div class="panel-title">Break Type
+      <span style="font-size:0.75rem;font-weight:400;color:var(--muted);margin-left:8px;">— set automatically from Spots Sold</span>
+    </div>
+    <div class="bt-pills">
+      <button type="button" class="bt-pill" data-bt="team">Team Break</button>
+      <button type="button" class="bt-pill" data-bt="condensed">Condensed Break</button>
+      <button type="button" class="bt-pill" data-bt="character">Character/Player Break</button>
+    </div>
+    <div id="breakTypeHint" style="font-size:0.78rem;color:var(--muted);margin-top:0.55rem;"></div>
   </div>
 
   <!-- PRODUCTS -->
@@ -1112,6 +1132,7 @@ const sb = createClient(window.SUPABASE_CONFIG.url, window.SUPABASE_CONFIG.anonK
 let currentUser = null;
 let currentProfile = null;
 let brkHideProfit = false;
+let brkTypeOverride = null; // set only when the breaker taps a type other than the automatic one
 let products = [];
 let currentStream = null;
 let submittedBreaks = [];
@@ -1174,6 +1195,30 @@ function showGlobalSuccess(msg) { return showSuccess(msg); }
 // ── Auth ─────────────────────────────────────────────────
 // Owner unticked Profit in Leaderboard Settings → profit only shows under
 // My Pay (own streams). Fails open: a read error keeps today's behaviour.
+function brkAutoBreakType() {
+  return CBP.classifyBreak(document.getElementById('spotsInput').value);
+}
+function brkEffectiveBreakType() { return brkTypeOverride || brkAutoBreakType(); }
+
+function renderBreakType() {
+  const auto = brkAutoBreakType();
+  if (brkTypeOverride && brkTypeOverride === auto) brkTypeOverride = null;
+  const eff = brkTypeOverride || auto;
+  document.querySelectorAll('#breakTypePanel .bt-pill').forEach(function (b) {
+    b.classList.toggle('on', b.dataset.bt === eff);
+    b.disabled = !auto;
+  });
+  const hint = document.getElementById('breakTypeHint');
+  const r = CBP.breakRanges;
+  if (!auto) {
+    hint.innerHTML = 'Enter <strong>Spots Sold</strong> below — 1–' + r.team_max + ' = Team, ' + (r.team_max + 1) + '–' + r.condensed_max + ' = Condensed, ' + (r.condensed_max + 1) + '+ = Character/Player.';
+  } else if (brkTypeOverride) {
+    hint.innerHTML = '<span style="color:var(--yellow);">Changed from ' + CBP.BREAK_TYPES[auto] + ' — your owner will see this was changed. Tap ' + CBP.BREAK_TYPES[auto] + ' to undo.</span>';
+  } else {
+    hint.textContent = 'Only tap a different type if this break ran with unsold spots.';
+  }
+}
+
 async function brkApplyProfitPrivacy() {
   try {
     const { data } = await sb.from('leaderboard_settings').select('visible_categories').eq('org_id', currentProfile.org_id).maybeSingle();
@@ -1220,6 +1265,7 @@ async function initAuth() {
     await CBP.loadOrgTz(sb, profile.org_id);
     await CBP.loadOrgTimeFormat(sb, profile.org_id);
     await brkApplyProfitPrivacy();
+    await CBP.loadBreakRanges(sb, profile.org_id);
     await loadProducts();
     setupBreakerTabs();
     setupEventListeners();
@@ -1893,6 +1939,9 @@ async function handleSubmitBreak() {
   if (!streamKey) { showError('Please enter a Stream Key / ID.'); return; }
   if (!breakDate) { showError('Please select a date.'); return; }
   if (!revenueStr || isNaN(parseFloat(revenueStr))) { showError('Please enter a valid platform total.'); return; }
+  if (spots <= 0) { showError('Enter Spots Sold — it sets the break type (Team / Condensed / Character/Player) for sorters.'); return; }
+  const breakType = brkEffectiveBreakType();
+  const breakTypeOverridden = !!brkTypeOverride;
 
   const currentWhatnotTotal = parseFloat(revenueStr);
   const prevTotal = getPreviousCumulativeTotal();
@@ -1942,6 +1991,8 @@ async function handleSubmitBreak() {
         break_date: breakDate,
         revenue,
         spots,
+        break_type: breakType,
+        break_type_overridden: breakTypeOverridden,
         fee_rate: feeRate,
         other_costs: otherCosts,
         total_product_cost: boxCost,
@@ -2036,9 +2087,11 @@ async function handleSubmitBreak() {
     currentStream = { ...stream, ...newTotals };
     saveSessionState();
 
-    // Clear inputs
+    // Clear inputs (an override is per break — the next one starts automatic)
     document.getElementById('revenueInput').value = '';
     selectedQtys = {};
+    brkTypeOverride = null;
+    renderBreakType();
 
     updateBreakDisplay();
     renderRunningTotal();
@@ -2301,6 +2354,8 @@ function setupEventListeners() {
 
   document.getElementById('resetEntryBtn').addEventListener('click', function () {
     document.getElementById('revenueInput').value = '';
+    brkTypeOverride = null;
+    renderBreakType();
     selectedQtys = {};
     renderProductTable();
     recalcTotals();
@@ -2359,7 +2414,16 @@ function setupEventListeners() {
   });
 
   document.getElementById('revenueInput').addEventListener('input', recalcTotals);
-  document.getElementById('spotsInput').addEventListener('input', recalcTotals);
+  document.getElementById('spotsInput').addEventListener('input', function () { recalcTotals(); renderBreakType(); });
+  document.querySelectorAll('#breakTypePanel .bt-pill').forEach(function (b) {
+    b.addEventListener('click', function () {
+      const auto = brkAutoBreakType();
+      if (!auto) return;
+      brkTypeOverride = b.dataset.bt === auto ? null : b.dataset.bt;
+      renderBreakType();
+    });
+  });
+  renderBreakType();
   document.getElementById('feeRateInput').addEventListener('input', recalcTotals);
   document.getElementById('otherCostsInput').addEventListener('input', recalcTotals);
 
