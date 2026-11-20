@@ -50,7 +50,7 @@ BEGIN
   IF NEW.break_type_overridden AND NEW.break_type IS NULL THEN NEW.break_type_overridden := false; END IF;
   IF NOT NEW.break_type_overridden THEN
     SELECT break_team_max, break_condensed_max INTO t_max, c_max FROM organizations WHERE id = NEW.org_id;
-    NEW.break_type := cbp_classify_break(NEW.spots, coalesce(t_max, 60), coalesce(c_max, 150));
+    NEW.break_type := cbp_classify_break(round(NEW.spots)::integer, coalesce(t_max, 60), coalesce(c_max, 150));
   END IF;
   RETURN NEW;
 END $$;
@@ -89,9 +89,9 @@ CREATE TRIGGER breaks_recount_types AFTER INSERT OR DELETE OR UPDATE OF break_ty
 CREATE OR REPLACE FUNCTION public.cbp_org_relabel_breaks()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 BEGIN
-  UPDATE breaks SET break_type = cbp_classify_break(spots, NEW.break_team_max, NEW.break_condensed_max)
+  UPDATE breaks SET break_type = cbp_classify_break(round(spots)::integer, NEW.break_team_max, NEW.break_condensed_max)
   WHERE org_id = NEW.id AND NOT break_type_overridden
-    AND break_type IS DISTINCT FROM cbp_classify_break(spots, NEW.break_team_max, NEW.break_condensed_max);
+    AND break_type IS DISTINCT FROM cbp_classify_break(round(spots)::integer, NEW.break_team_max, NEW.break_condensed_max);
   RETURN NULL;
 END $$;
 
@@ -105,10 +105,10 @@ CREATE TRIGGER organizations_relabel_breaks AFTER UPDATE OF break_team_max, brea
 -- Per-row recount is skipped here; the set-based tally below does it once.
 ALTER TABLE public.breaks DISABLE TRIGGER breaks_recount_types;
 UPDATE public.breaks b
-SET break_type = public.cbp_classify_break(b.spots, o.break_team_max, o.break_condensed_max)
+SET break_type = public.cbp_classify_break(round(b.spots)::integer, o.break_team_max, o.break_condensed_max)
 FROM public.organizations o
 WHERE o.id = b.org_id AND NOT b.break_type_overridden
-  AND b.break_type IS DISTINCT FROM public.cbp_classify_break(b.spots, o.break_team_max, o.break_condensed_max);
+  AND b.break_type IS DISTINCT FROM public.cbp_classify_break(round(b.spots)::integer, o.break_team_max, o.break_condensed_max);
 ALTER TABLE public.breaks ENABLE TRIGGER breaks_recount_types;
 
 -- Set-based tally for every stream
