@@ -284,6 +284,16 @@
     return '<span style="display:inline-block;padding:0.12rem 0.5rem;border-radius:100px;font-size:0.72rem;font-weight:700;white-space:nowrap;color:' + c + ';background:' + c + '1f;border:1px solid ' + c + '55;"' +
       (overridden ? ' title="Set by hand — not from spots"' : '') + '>' + BREAK_TYPES[type] + (overridden ? ' ✎' : '') + '</span>';
   }
+  // streams.break_type_counts → colored chips "4 Team" "2 Condensed"; a stream
+  // whose breaks had no spots entered says so instead of showing nothing
+  function breakTypeChips(counts) {
+    const keys = Object.keys(BREAK_TYPES).filter(function (k) { return counts && counts[k] > 0; });
+    if (!keys.length) return '<span style="color:var(--muted);font-size:0.75rem;" title="No Spots Sold was entered for these breaks">No spots entered</span>';
+    return keys.map(function (k) {
+      const c = BREAK_TYPE_COLORS[k];
+      return '<span style="display:inline-block;margin:0.1rem 0.25rem 0.1rem 0;padding:0.15rem 0.55rem;border-radius:100px;font-size:0.75rem;font-weight:700;white-space:nowrap;color:' + c + ';background:' + c + '1f;border:1px solid ' + c + '55;">' + counts[k] + ' ' + BREAK_TYPES[k] + '</span>';
+    }).join('');
+  }
   // streams.break_type_counts → "4 Team · 2 Condensed" ('' when none labeled)
   function breakTypeSummary(counts) {
     if (!counts) return '';
@@ -308,7 +318,7 @@
     pageAll, isMissingSchema, captureError,
     sortStage, SORT_STAGE_BADGE, sortFilterMatch,
     lbIsMoney, lbFmt, lbBarPct,
-    BREAK_TYPES, BREAK_TYPE_COLORS, loadBreakRanges, classifyBreak, breakTypeBadge, breakTypeSummary,
+    BREAK_TYPES, BREAK_TYPE_COLORS, loadBreakRanges, classifyBreak, breakTypeBadge, breakTypeChips, breakTypeSummary,
     get breakRanges() { return _breakRanges; }
   };
 })(typeof window !== 'undefined' ? window : module.exports);

@@ -463,8 +463,8 @@ async function loadSortQueue() {
           '<div class="sort-card-meta">' +
             '<span>📅 ' + (s.break_date || '—') + '</span>' +
             '<span>📦 ' + breakCount + ' break' + (breakCount !== 1 ? 's' : '') + '</span>' +
-            (CBP.breakTypeSummary(s.break_type_counts) ? '<span>🏷 ' + escHtml(CBP.breakTypeSummary(s.break_type_counts)) + '</span>' : '') +
           '</div>' +
+          '<div style="margin-top:0.35rem;">' + CBP.breakTypeChips(s.break_type_counts) + '</div>' +
         '</div>' +
         '<div class="sort-card-actions">' + actionsHtml + '</div>';
 

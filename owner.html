@@ -2016,6 +2016,7 @@
               <th>Stream Key</th>
               <th>Break Date</th>
               <th>Breaks</th>
+              <th>Break Types</th>
               <th>Status</th>
               <th>Sorted By</th>
               <th>Shipped By</th>
@@ -9261,7 +9262,7 @@ let sortingFilter = 'all';
 
 async function loadSorting() {
   const tbody = document.getElementById('sortingTableBody');
-  tbody.innerHTML = '<tr class="empty-row"><td colspan="6">Loading…</td></tr>';
+  tbody.innerHTML = '<tr class="empty-row"><td colspan="8">Loading…</td></tr>';
 
   try {
     // Step 1: load sort tasks (scoped to active channel via chunked stream_ids)
@@ -9276,7 +9277,7 @@ async function loadSorting() {
     if (activeChannel) {
       const chStreamIds = await getActiveChannelStreamIds();
       if (chStreamIds && chStreamIds.length === 0) {
-        tbody.innerHTML = '<tr class="empty-row"><td colspan="7">No sort tasks for this channel.</td></tr>';
+        tbody.innerHTML = '<tr class="empty-row"><td colspan="8">No sort tasks for this channel.</td></tr>';
         return;
       }
       allTasks = await inChunks(sortTasksQ, chStreamIds);
@@ -9335,7 +9336,7 @@ async function loadSorting() {
 
     tbody.innerHTML = '';
     if (!filtered.length) {
-      tbody.innerHTML = '<tr class="empty-row"><td colspan="7">No sort tasks found.</td></tr>';
+      tbody.innerHTML = '<tr class="empty-row"><td colspan="8">No sort tasks found.</td></tr>';
       return;
     }
 
@@ -9353,7 +9354,6 @@ async function loadSorting() {
         return escHtml(sorterMap[id]) + (at ? '<div style="font-size:0.75rem;color:var(--muted);">' + new Date(at).toLocaleString() + '</div>' : '');
       };
       const breakCount = s.break_count || '—';
-      const typeSummary = CBP.breakTypeSummary(s.break_type_counts);
 
       const btnStyle = 'background:rgba(34,197,94,0.12);border:1px solid rgba(34,197,94,0.3);border-radius:5px;color:var(--green);cursor:pointer;padding:0.2rem 0.55rem;font-size:0.75rem;font-weight:700;margin-right:0.35rem;white-space:nowrap;';
       const completeBtn = (stage === 'needs_sort' || stage === 'sorting')
@@ -9364,7 +9364,8 @@ async function loadSorting() {
       tr.innerHTML =
         '<td style="font-weight:600;">' + escHtml(s.stream_key || '—') + '</td>' +
         '<td style="color:var(--muted);">' + (s.break_date || '—') + '</td>' +
-        '<td style="text-align:center;">' + breakCount + (typeSummary ? '<div style="font-size:0.72rem;color:var(--muted);white-space:nowrap;">' + escHtml(typeSummary) + '</div>' : '') + '</td>' +
+        '<td style="text-align:center;">' + breakCount + '</td>' +
+        '<td>' + CBP.breakTypeChips(s.break_type_counts) + '</td>' +
         '<td>' + statusBadge + '</td>' +
         '<td>' + personCell(task.sorter_id, task.completed_at) + '</td>' +
         '<td>' + personCell(task.shipper_id, task.shipped_at) + '</td>' +
@@ -9372,7 +9373,7 @@ async function loadSorting() {
       tbody.appendChild(tr);
     });
   } catch (err) {
-    tbody.innerHTML = '<tr class="empty-row"><td colspan="6">Failed to load sort tasks.</td></tr>';
+    tbody.innerHTML = '<tr class="empty-row"><td colspan="8">Failed to load sort tasks.</td></tr>';
     console.error(err);
   }
 }
