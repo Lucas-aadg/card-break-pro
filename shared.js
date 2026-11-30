@@ -301,6 +301,72 @@
       .map(function (k) { return counts[k] + ' ' + BREAK_TYPES[k]; }).join(' · ');
   }
 
+  // ── Sort/ship work in a date window ─────────────────────────────────────
+  // One calculator for the sorter's My Stats and the owner's Sorting summary,
+  // so both always show the same numbers. A sort counts on the day it was
+  // finished (completed_at), a ship on the day it was shipped (shipped_at) —
+  // credited to whoever did each step, so a stream sorted by X and shipped by
+  // Y counts once for each. personId null = everyone.
+  async function sortWorkStats(sb, orgId, personId, fromISO, toISO) {
+    const COLS = 'id, stream_id, sorter_id, shipper_id, completed_at, shipped_at';
+    const sortedQ = function () {
+      let q = sb.from('sort_tasks').select(COLS).eq('org_id', orgId).eq('status', 'completed')
+        .gte('completed_at', fromISO).lt('completed_at', toISO).order('completed_at', { ascending: false });
+      return personId ? q.eq('sorter_id', personId) : q;
+    };
+    const shippedQ = function () {
+      let q = sb.from('sort_tasks').select(COLS).eq('org_id', orgId).eq('ship_status', 'shipped')
+        .gte('shipped_at', fromISO).lt('shipped_at', toISO).order('shipped_at', { ascending: false });
+      return personId ? q.eq('shipper_id', personId) : q;
+    };
+    const both = await Promise.all([pageAll(sortedQ), pageAll(shippedQ)]);
+    const sorted = both[0], shipped = both[1];
+
+    const ids = Array.from(new Set(sorted.concat(shipped).map(function (t) { return t.stream_id; }).filter(Boolean)));
+    const streamMap = {};
+    for (let i = 0; i < ids.length; i += 100) {
+      const { data, error } = await sb.from('streams').select('id, stream_key, break_date, break_count, break_type_counts')
+        .eq('org_id', orgId).in('id', ids.slice(i, i + 100));
+      if (error) throw error;
+      (data || []).forEach(function (s) { streamMap[s.id] = s; });
+    }
+
+    function tally(tasks) {
+      const out = { streams: 0, breaks: 0, types: { team: 0, condensed: 0, character: 0 }, untyped: 0 };
+      tasks.forEach(function (t) {
+        const s = streamMap[t.stream_id] || {};
+        const counts = s.break_type_counts || {};
+        let typed = 0;
+        Object.keys(out.types).forEach(function (k) { const n = parseInt(counts[k], 10) || 0; out.types[k] += n; typed += n; });
+        const total = Math.max(parseInt(s.break_count, 10) || 0, typed);
+        out.streams++; out.breaks += total; out.untyped += total - typed;
+      });
+      return out;
+    }
+
+    // One row per stream: what this person (or anyone) did to it in the window
+    const rowMap = {};
+    sorted.forEach(function (t) { const r = rowMap[t.id] = rowMap[t.id] || { task: t, stream: streamMap[t.stream_id] || {} }; r.sortedAt = t.completed_at; });
+    shipped.forEach(function (t) { const r = rowMap[t.id] = rowMap[t.id] || { task: t, stream: streamMap[t.stream_id] || {} }; r.shippedAt = t.shipped_at; });
+    const rows = Object.keys(rowMap).map(function (k) { return rowMap[k]; })
+      .sort(function (a, b) { return (b.shippedAt || b.sortedAt) > (a.shippedAt || a.sortedAt) ? 1 : -1; });
+
+    return { sorted: tally(sorted), shipped: tally(shipped), rows: rows, sortedTasks: sorted, shippedTasks: shipped };
+  }
+
+  // Stat card for one side (Sorted / Shipped) of sortWorkStats
+  function sortWorkCard(title, t, accent) {
+    const typeLines = Object.keys(BREAK_TYPES).filter(function (k) { return t.types[k] > 0; }).map(function (k) {
+      return '<div style="display:flex;justify-content:space-between;gap:1rem;font-size:0.88rem;padding:0.15rem 0;"><span style="color:' + BREAK_TYPE_COLORS[k] + ';font-weight:700;">' + BREAK_TYPES[k] + '</span><strong>' + t.types[k] + '</strong></div>';
+    }).join('') + (t.untyped > 0 ? '<div style="display:flex;justify-content:space-between;gap:1rem;font-size:0.82rem;padding:0.15rem 0;color:var(--muted);" title="No Spots Sold was entered for these breaks"><span>No type (no spots entered)</span><strong>' + t.untyped + '</strong></div>' : '');
+    return '<div style="flex:1;min-width:220px;border:1px solid var(--border);border-top:3px solid ' + accent + ';border-radius:10px;padding:0.9rem 1rem;">' +
+      '<div style="font-size:0.7rem;font-weight:700;text-transform:uppercase;letter-spacing:1px;color:var(--muted);margin-bottom:0.35rem;">' + title + '</div>' +
+      '<div style="font-size:1.5rem;font-weight:900;margin-bottom:0.15rem;">' + t.breaks + ' break' + (t.breaks === 1 ? '' : 's') + '</div>' +
+      '<div style="font-size:0.8rem;color:var(--muted);margin-bottom:0.55rem;">' + t.streams + ' stream' + (t.streams === 1 ? '' : 's') + '</div>' +
+      (typeLines || '<div style="font-size:0.82rem;color:var(--muted);">Nothing in this range.</div>') +
+    '</div>';
+  }
+
   const US_TIMEZONES = [
     ['America/New_York', 'Eastern'], ['America/Chicago', 'Central'], ['America/Denver', 'Mountain'], ['America/Phoenix', 'Arizona (no DST)'],
     ['America/Los_Angeles', 'Pacific'], ['America/Anchorage', 'Alaska'], ['Pacific/Honolulu', 'Hawaii'],
@@ -319,6 +385,7 @@
     sortStage, SORT_STAGE_BADGE, sortFilterMatch,
     lbIsMoney, lbFmt, lbBarPct,
     BREAK_TYPES, BREAK_TYPE_COLORS, loadBreakRanges, classifyBreak, breakTypeBadge, breakTypeChips, breakTypeSummary,
+    sortWorkStats, sortWorkCard,
     get breakRanges() { return _breakRanges; }
   };
 })(typeof window !== 'undefined' ? window : module.exports);

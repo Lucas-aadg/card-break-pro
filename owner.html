@@ -9378,54 +9378,56 @@ async function loadSorting() {
   }
 }
 
-// "23 Football breaks · 5 Disney breaks" for the completed tasks in the current filter.
-// Each break is counted under its own majority product category (same rule payroll uses).
+// Sorted / Shipped totals by break type for the current sorter + date filter.
 let _sortSummarySeq = 0;
 async function renderSortSummary(tasks, sorterId, fromD, toD, sorterSel) {
   const box = document.getElementById('sortSummary');
   const seq = ++_sortSummarySeq;
-  const filtering = !!(sorterId || fromD || toD);
-  // "Sorted" credit only — a sorter who just shipped a stream doesn't get its breaks counted here
-  const done = tasks.filter(function (t) { return t.status === 'completed' && t.stream_id && (!sorterId || t.sorter_id === sorterId); });
-  if (!filtering && !done.length) { box.style.display = 'none'; return; }
-
   const who = sorterId ? sorterSel.options[sorterSel.selectedIndex].textContent : 'All sorters';
   const when = (fromD || toD) ? ((fromD || 'start') + ' → ' + (toD || 'today')) : 'All time';
   box.style.display = '';
   box.innerHTML = '<span style="color:var(--muted);font-size:0.85rem;">Counting…</span>';
 
   try {
-    const streamIds = [...new Set(done.map(function (t) { return t.stream_id; }))];
-    const bks = streamIds.length ? await inChunks(function (ids) {
-      return sb.from('breaks').select('id, stream_id, products_used').in('stream_id', ids);
-    }, streamIds) : [];
-    const productIds = [];
-    bks.forEach(function (b) { (b.products_used || []).forEach(function (pu) { if (pu.product_id) productIds.push(pu.product_id); }); });
-    const prodCatMap = {};
-    if (productIds.length) {
-      const prods = await inChunks(function (ids) { return sb.from('products').select('id, category').in('id', ids); }, [...new Set(productIds)]);
-      prods.forEach(function (p) { prodCatMap[p.id] = p.category; });
-    }
+    // Same calculator as the sorter's My Stats tab, so the numbers always match:
+    // a sort counts on the day it was finished, a ship on the day it shipped,
+    // each credited to whoever did that step.
+    const b = CBP.periodBounds('custom', { from: fromD || '2000-01-01', to: toD || CBP.todayIn() });
+    const st = await CBP.sortWorkStats(sb, currentProfile.org_id, sorterId || null, b.fromISO, b.toISO);
     if (seq !== _sortSummarySeq) return; // a newer filter change superseded this one
+    if (!st.sorted.streams && !st.shipped.streams && !sorterId && !fromD && !toD) { box.style.display = 'none'; return; }
 
-    const tally = {};
-    bks.forEach(function (b) {
-      const cat = breakCategory(b, prodCatMap) || 'Uncategorized';
-      tally[cat] = (tally[cat] || 0) + 1;
-    });
-    const total = bks.length;
-    const chips = Object.keys(tally).sort(function (a, b) { return tally[b] - tally[a]; }).map(function (c) {
-      return '<span class="badge badge-blue" style="font-size:0.85rem;padding:0.3rem 0.7rem;">' + tally[c] + ' ' + escHtml(c) + ' break' + (tally[c] === 1 ? '' : 's') + '</span>';
-    }).join(' ');
+    // Product categories of the sorted breaks ("23 Football breaks · 5 Disney breaks"),
+    // each break counted under its majority product category (same rule payroll uses)
+    let catLine = '';
+    const streamIds = [...new Set(st.sortedTasks.map(function (t) { return t.stream_id; }).filter(Boolean))];
+    if (streamIds.length) {
+      const bks = await inChunks(function (ids) { return sb.from('breaks').select('id, stream_id, products_used').in('stream_id', ids); }, streamIds);
+      const productIds = [];
+      bks.forEach(function (bk) { (bk.products_used || []).forEach(function (pu) { if (pu.product_id) productIds.push(pu.product_id); }); });
+      const prodCatMap = {};
+      if (productIds.length) {
+        const prods = await inChunks(function (ids) { return sb.from('products').select('id, category').in('id', ids); }, [...new Set(productIds)]);
+        prods.forEach(function (p) { prodCatMap[p.id] = p.category; });
+      }
+      if (seq !== _sortSummarySeq) return;
+      const tally = {};
+      bks.forEach(function (bk) { const cat = breakCategory(bk, prodCatMap) || 'Uncategorized'; tally[cat] = (tally[cat] || 0) + 1; });
+      catLine = Object.keys(tally).sort(function (x, y) { return tally[y] - tally[x]; }).map(function (c) {
+        return '<span class="badge badge-blue" style="font-size:0.78rem;padding:0.2rem 0.6rem;">' + tally[c] + ' ' + escHtml(c) + '</span>';
+      }).join(' ');
+    }
 
     box.innerHTML =
-      '<div style="font-size:0.68rem;font-weight:700;text-transform:uppercase;letter-spacing:1px;color:var(--muted);margin-bottom:0.4rem;">Sorted — ' + escHtml(who) + ' · ' + escHtml(when) + '</div>' +
-      (total
-        ? '<div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;"><span style="font-size:1.4rem;font-weight:900;margin-right:0.4rem;">' + total + ' break' + (total === 1 ? '' : 's') + '</span>' + chips + '<span style="color:var(--muted);font-size:0.8rem;">across ' + done.length + ' stream' + (done.length === 1 ? '' : 's') + '</span></div>'
-        : '<div style="color:var(--muted);font-size:0.9rem;">Nothing sorted in this selection.</div>');
+      '<div style="font-size:0.68rem;font-weight:700;text-transform:uppercase;letter-spacing:1px;color:var(--muted);margin-bottom:0.6rem;">' + escHtml(who) + ' · ' + escHtml(when) + '</div>' +
+      '<div style="display:flex;gap:0.75rem;flex-wrap:wrap;">' +
+        CBP.sortWorkCard('Sorted', st.sorted, 'var(--yellow)') +
+        CBP.sortWorkCard('Shipped', st.shipped, 'var(--green)') +
+      '</div>' +
+      (catLine ? '<div style="margin-top:0.6rem;display:flex;gap:0.4rem;flex-wrap:wrap;align-items:center;"><span style="font-size:0.75rem;color:var(--muted);">Sorted by category:</span>' + catLine + '</div>' : '');
   } catch (err) {
     if (seq !== _sortSummarySeq) return;
-    box.innerHTML = '<span style="color:var(--red);font-size:0.85rem;">Couldn\'t load the sorted summary.</span>';
+    box.innerHTML = '<span style="color:var(--red);font-size:0.85rem;">Couldn\'t load the summary.</span>';
     console.error(err);
   }
 }

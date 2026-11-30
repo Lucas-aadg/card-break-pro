@@ -48,6 +48,8 @@
     .tab-btn { background: none; border: none; border-bottom: 2px solid transparent; color: var(--muted); font-size: 0.85rem; font-weight: 600; padding: 0.85rem 1.25rem; cursor: pointer; transition: color 0.2s, border-color 0.2s; }
     .tab-btn.active { color: var(--primary); border-bottom-color: var(--primary); }
     .tab-btn:hover:not(.active) { color: var(--text); }
+    .stats-preset { padding: 0.35rem 0.9rem; border-radius: 100px; border: 1px solid var(--border); background: var(--bg); color: var(--muted); font-size: 0.8rem; font-weight: 600; cursor: pointer; }
+    .stats-preset.active { border-color: var(--primary); background: var(--primary); color: #fff; }
     .tab-content { display: none; }
     .tab-content.active { display: block; }
 
@@ -240,6 +242,7 @@
 <div class="tabs">
   <button class="tab-btn active" data-tab="queue">Sort Queue</button>
   <button class="tab-btn" data-tab="shifts">My Shifts</button>
+  <button class="tab-btn" data-tab="stats">My Stats</button>
   <button class="tab-btn" data-tab="pay">My Hours</button>
   <button class="tab-btn" data-tab="leaderboard">Leaderboard</button>
 </div>
@@ -289,6 +292,28 @@
       <!-- Past -->
       <div style="margin-top:1.5rem;margin-bottom:0.5rem;font-size:0.7rem;font-weight:700;text-transform:uppercase;letter-spacing:1.5px;color:var(--muted);">Past Shifts</div>
       <div id="pastShiftsWrap"></div>
+    </div>
+  </div>
+
+  <!-- ── MY STATS TAB — what I sorted / shipped in a date range, by break type ── -->
+  <div class="tab-content" id="tab-stats">
+    <div class="panel">
+      <div class="panel-title">My Stats</div>
+      <div style="font-size:0.82rem;color:var(--muted);margin-bottom:1rem;">Streams you finished sorting or shipping. Counted on the day you pressed Finish Sorting / Finish Shipping.</div>
+      <div style="display:flex;gap:0.5rem;margin-bottom:0.75rem;flex-wrap:wrap;" id="statsPresets">
+        <button class="stats-preset" data-preset="today">Today</button>
+        <button class="stats-preset active" data-preset="this_week">This Week</button>
+        <button class="stats-preset" data-preset="this_month">This Month</button>
+        <button class="stats-preset" data-preset="last_month">Last Month</button>
+      </div>
+      <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:1.25rem;font-size:0.82rem;color:var(--muted);">
+        <input type="date" id="statsFrom" style="padding:0.35rem 0.5rem;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);">
+        →
+        <input type="date" id="statsTo" style="padding:0.35rem 0.5rem;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);">
+      </div>
+      <div id="statsCards" style="display:flex;gap:0.75rem;flex-wrap:wrap;margin-bottom:1.25rem;"></div>
+      <div style="font-size:0.72rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:0.5rem;">Streams</div>
+      <div id="statsList"></div>
     </div>
   </div>
 
@@ -381,8 +406,64 @@ document.querySelectorAll('.tab-btn').forEach(function (btn) {
     hideMessages();
     if (btn.dataset.tab === 'queue') loadSortQueue();
     if (btn.dataset.tab === 'shifts') { loadShifts(); loadMyScheduleView(); }
+    if (btn.dataset.tab === 'stats') loadMyStats();
     if (btn.dataset.tab === 'pay') loadSorterPay();
     if (btn.dataset.tab === 'leaderboard') loadLeaderboard();
+  });
+});
+
+// ── My Stats ──────────────────────────────────────────────
+// Presets fill the From/To boxes; editing the boxes switches to a custom range.
+let _statsSeq = 0;
+function statsSetPreset(preset) {
+  const b = CBP.periodBounds(preset);
+  document.getElementById('statsFrom').value = b.from;
+  document.getElementById('statsTo').value = b.to;
+  document.querySelectorAll('#statsPresets .stats-preset').forEach(function (x) { x.classList.toggle('active', x.dataset.preset === preset); });
+}
+async function loadMyStats() {
+  if (!document.getElementById('statsFrom').value) statsSetPreset('this_week');
+  const from = document.getElementById('statsFrom').value;
+  const to = document.getElementById('statsTo').value || from;
+  const cards = document.getElementById('statsCards');
+  const list = document.getElementById('statsList');
+  if (to < from) { cards.innerHTML = '<div style="color:var(--red);font-size:0.85rem;">The end date is before the start date.</div>'; list.innerHTML = ''; return; }
+  const seq = ++_statsSeq;
+  cards.innerHTML = '<div style="color:var(--muted);font-size:0.85rem;">Counting…</div>';
+  list.innerHTML = '';
+  try {
+    const b = CBP.periodBounds('custom', { from: from, to: to });
+    const st = await CBP.sortWorkStats(sb, currentProfile.org_id, currentUser.id, b.fromISO, b.toISO);
+    if (seq !== _statsSeq) return;
+    cards.innerHTML = CBP.sortWorkCard('Sorted', st.sorted, 'var(--yellow)') + CBP.sortWorkCard('Shipped', st.shipped, 'var(--green)');
+    if (!st.rows.length) {
+      list.innerHTML = '<div style="color:var(--muted);font-size:0.85rem;padding:1rem 0;">Nothing finished in this range. Remember to press Finish Sorting / Finish Shipping in the queue — that\'s what counts here.</div>';
+      return;
+    }
+    const day = function (iso) { return iso ? CBP.dateInTz(new Date(iso)) : ''; };
+    list.innerHTML = st.rows.map(function (r) {
+      const s = r.stream;
+      const did = (r.sortedAt ? '<span class="badge badge-yellow">Sorted ' + day(r.sortedAt) + '</span> ' : '') +
+                  (r.shippedAt ? '<span class="badge badge-green">Shipped ' + day(r.shippedAt) + '</span>' : '');
+      return '<div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;padding:0.65rem 0;border-bottom:1px solid var(--border);">' +
+        '<div><div style="font-weight:700;">' + escHtml(s.stream_key || 'Unknown stream') + '</div>' +
+        '<div style="font-size:0.78rem;color:var(--muted);">📅 ' + escHtml(s.break_date || '—') + ' · 📦 ' + (s.break_count || 0) + ' break' + (s.break_count === 1 ? '' : 's') + '</div>' +
+        '<div style="margin-top:0.25rem;">' + CBP.breakTypeChips(s.break_type_counts) + '</div></div>' +
+        '<div style="text-align:right;">' + did + '</div></div>';
+    }).join('');
+  } catch (err) {
+    if (seq !== _statsSeq) return;
+    cards.innerHTML = '<div style="color:var(--red);font-size:0.85rem;">Couldn\'t load your stats: ' + escHtml(err.message || String(err)) + '</div>';
+    console.error(err);
+  }
+}
+document.querySelectorAll('#statsPresets .stats-preset').forEach(function (btn) {
+  btn.addEventListener('click', function () { statsSetPreset(btn.dataset.preset); loadMyStats(); });
+});
+['statsFrom', 'statsTo'].forEach(function (id) {
+  document.getElementById(id).addEventListener('change', function () {
+    document.querySelectorAll('#statsPresets .stats-preset').forEach(function (x) { x.classList.remove('active'); });
+    loadMyStats();
   });
 });
 
@@ -1385,6 +1466,9 @@ function renderLbList(entries, myRank) {
   <button class="btm-nav-item" id="btn-btm-sched" onclick="sorterBtmNav('shifts')">
     <span class="btm-nav-icon">📅</span><span class="btm-nav-label">Schedule</span>
   </button>
+  <button class="btm-nav-item" id="btn-btm-stats" onclick="sorterBtmNav('stats')">
+    <span class="btm-nav-icon">📊</span><span class="btm-nav-label">My Stats</span>
+  </button>
   <button class="btm-nav-item" id="btn-btm-pay" onclick="sorterBtmNav('pay')">
     <span class="btm-nav-icon">⏱</span><span class="btm-nav-label">My Hours</span>
   </button>
@@ -1402,11 +1486,12 @@ function sorterBtmNav(tab) {
   const content = document.getElementById('tab-' + tab);
   if (content) content.classList.add('active');
 
-  const btnMap = { queue: 'btn-btm-queue', shifts: 'btn-btm-sched', pay: 'btn-btm-pay', leaderboard: 'btn-btm-leaderboard' };
+  const btnMap = { queue: 'btn-btm-queue', shifts: 'btn-btm-sched', stats: 'btn-btm-stats', pay: 'btn-btm-pay', leaderboard: 'btn-btm-leaderboard' };
   if (btnMap[tab]) document.getElementById(btnMap[tab]).classList.add('active');
 
   if (tab === 'queue')         { typeof loadSortQueue !== 'undefined' && loadSortQueue(); }
   if (tab === 'shifts')        { typeof loadShifts !== 'undefined' && loadShifts(); typeof loadMyScheduleView !== 'undefined' && loadMyScheduleView(); }
+  if (tab === 'stats')         { typeof loadMyStats !== 'undefined' && loadMyStats(); }
   if (tab === 'pay')           { typeof loadSorterPay !== 'undefined' && loadSorterPay(); }
   if (tab === 'leaderboard')   { typeof loadLeaderboard !== 'undefined' && loadLeaderboard(); }
 }

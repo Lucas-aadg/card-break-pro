@@ -1,5 +1,5 @@
 // CardBreakPro Service Worker
-const CACHE = 'cbp-v20';
+const CACHE = 'cbp-v21';
 const PRECACHE = [
   '/config.js',
   '/analytics.js',
